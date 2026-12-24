@@ -33,6 +33,7 @@ export function getSettings(): AppSettings {
     saveDir: join(app.getPath('videos'), APP_NAME),
     claudePath: '',
     codexPath: '',
+    workbuddyPath: '',
     whisperPath: '',
     whisperModel: '',
     ytDlpPath: '',

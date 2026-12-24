@@ -19,7 +19,9 @@ import { startLearn, stopLearn } from './services/learn'
 import { scoutStyle } from './services/styleScout'
 import { makeThumbnails, writeCaptions, writePublishKit, writeScript, type ScriptRequest } from './services/publish'
 import { toSrt, toVtt, linesFromWords } from './services/captions'
-import { killAllAgents, onUsage, openCodeFreeModels, type Usage } from './services/agent'
+import { killAllAgents, onUsage, openCodeFreeModels, workbuddyFreeModels, type Usage } from './services/agent'
+import { getWorkBuddyAuthState, signOutWorkBuddy, startWorkBuddySignIn, stopWorkBuddySignIn } from './services/workbuddyAuth'
+import { WORKBUDDY_DEFAULT } from '../shared/workbuddy'
 import { checkForUpdates, downloadUpdate, installUpdate, setupUpdates, updateState } from './services/updater'
 import { copyFileSync, readFileSync, writeFileSync } from 'fs'
 
@@ -160,6 +162,13 @@ function registerIpc() {
     const free = await openCodeFreeModels()
     return free.length ? free : [OPENCODE_DEFAULT]
   })
+  h('workbuddy:models', async () => {
+    const free = await workbuddyFreeModels()
+    return free.length ? free : [WORKBUDDY_DEFAULT]
+  })
+  h('workbuddy:login', () => startWorkBuddySignIn())
+  h('workbuddy:auth', () => getWorkBuddyAuthState())
+  h('workbuddy:logout', () => signOutWorkBuddy())
   h('settings:set', (patch) => {
     const s = store.setSettings(patch as object)
     resetToolCache()
@@ -350,6 +359,7 @@ else {
     // Stop every job and every AI run, so nothing keeps working (or using tokens) after the app is gone.
     for (const p of store.listProjects()) if (pipeline.isRunning(p.id)) pipeline.stopJob(p.id)
     killAllAgents()
+    stopWorkBuddySignIn()
     pipeline.flushSaves()
     closeStillBrowser()
   })

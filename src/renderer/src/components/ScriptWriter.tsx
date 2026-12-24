@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Copy, Download, ExternalLink, Flame, Globe, Link2, Sparkles, X } from 'lucide-react'
-import type { TrendIdea } from '@shared/types'
+import type { Provider, TrendIdea } from '@shared/types'
 import { ideaBrief } from '@shared/ideas'
 import { APP_NAME } from '@shared/brand'
 import { errorText, useApp } from '@/store/app'
@@ -37,7 +37,14 @@ export function ScriptWriter({ onClose, onUse }: { onClose: () => void; onUse: (
   const [busy, setBusy] = useState(false)
   const [out, setOut] = useState<{ title: string; script: string; hooks?: string[]; sources: string[]; by: string; direction?: string; recreated?: Recreated } | null>(null)
   const want = settings?.writerProvider ?? 'Codex'
-  const writer = want === 'OpenCode' && status?.opencode ? 'OpenCode' : want === 'Codex' && status?.codex ? 'Codex' : 'Claude Code'
+  const writer: Provider =
+    want === 'OpenCode' && status?.opencode
+      ? 'OpenCode'
+      : want === 'WorkBuddy' && status?.workbuddy && status?.workbuddySignedIn
+        ? 'WorkBuddy'
+        : want === 'Codex' && status?.codex
+          ? 'Codex'
+          : 'Claude Code'
   useEffect(() => window.api.writer.onRecreate(setStage), [])
   useEffect(() => window.api.writer.onTrends(setStage), [])
 
@@ -93,7 +100,7 @@ export function ScriptWriter({ onClose, onUse }: { onClose: () => void; onUse: (
                 className="rounded-md border border-line bg-[#0f0f11] px-2 py-0.5 text-[13.5px] text-ink outline-none"
                 value={writer}
                 disabled={busy}
-                onChange={async (e) => useApp.setState({ settings: await window.api.settings.set({ writerProvider: e.target.value as 'Claude Code' | 'Codex' | 'OpenCode' }) })}
+                onChange={async (e) => useApp.setState({ settings: await window.api.settings.set({ writerProvider: e.target.value as Provider }) })}
               >
                 <option value="Claude Code">Claude Code</option>
                 <option value="Codex" disabled={!status?.codex}>
@@ -101,6 +108,9 @@ export function ScriptWriter({ onClose, onUse }: { onClose: () => void; onUse: (
                 </option>
                 <option value="OpenCode" disabled={!status?.opencode}>
                   OpenCode (free){status?.opencode ? '' : ' (not installed)'}
+                </option>
+                <option value="WorkBuddy" disabled={!status?.workbuddy}>
+                  WorkBuddy (free){status?.workbuddy ? (status?.workbuddySignedIn ? '' : ' (sign in in Settings)') : ' (not installed)'}
                 </option>
               </select>
             </label>

@@ -1,5 +1,5 @@
 export type VideoKind = 'Explainer' | 'Story' | 'Case study' | 'Tutorial' | 'Sales pitch'
-export type Provider = 'Claude Code' | 'Codex' | 'OpenCode'
+export type Provider = 'Claude Code' | 'Codex' | 'OpenCode' | 'WorkBuddy'
 export type Effort = 'Low' | 'Medium' | 'High'
 export type ChecksLevel = 'Off' | 'Low' | 'Medium' | 'High'
 
@@ -220,6 +220,13 @@ export interface AppSettings {
   /** The free OpenCode model that draws and writes, and the one for checks and small fixes (it reads pictures). */
   opencodeModel?: string
   opencodeQuickModel?: string
+  /** WorkBuddy AI's codebuddy CLI (inside the WorkBuddy desktop app); empty: found by itself. */
+  workbuddyPath?: string
+  /** The free WorkBuddy model that draws and writes, and the one for checks and small fixes (it reads pictures). */
+  workbuddyModel?: string
+  workbuddyQuickModel?: string
+  /** Name shown by WorkBuddy after Inkframe's one-time sign-in. */
+  workbuddyAccount?: string
   whisperPath: string
   whisperModel: string
   ytDlpPath: string
@@ -246,6 +253,9 @@ export interface Status {
   claudeSignedIn: boolean
   codex: boolean
   opencode: boolean
+  workbuddy: boolean
+  /** Inkframe's WorkBuddy CLI has saved credentials and none have been refused since. */
+  workbuddySignedIn: boolean
   ffmpeg: boolean
   whisper: boolean
   ytDlp: boolean

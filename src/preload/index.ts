@@ -41,6 +41,12 @@ const api = {
   opencode: {
     models: () => invoke<string[]>('opencode:models')
   },
+  workbuddy: {
+    models: () => invoke<string[]>('workbuddy:models'),
+    login: () => invoke<{ ok: boolean; error?: string }>('workbuddy:login'),
+    auth: () => invoke<WorkBuddyAuthInfo>('workbuddy:auth'),
+    logout: () => invoke<WorkBuddyAuthInfo>('workbuddy:logout')
+  },
   status: () => invoke<Status>('status:get'),
   projects: {
     list: () => invoke<Project[]>('projects:list'),
@@ -147,6 +153,14 @@ const api = {
   },
   onProject: (cb: (p: Project) => void) => on<Project>('project:changed', cb),
   onLearn: (cb: (s: LearnSession) => void) => on<LearnSession>('learn:changed', cb)
+}
+
+export type WorkBuddyAuthInfo = {
+  installed: boolean
+  signedIn: boolean
+  signingIn: boolean
+  userName?: string
+  error?: string
 }
 
 export type Api = typeof api

@@ -5,20 +5,36 @@ import { randomUUID } from 'crypto'
 import type { Project, Provider, PublishKit, Thumbnail } from '../../shared/types'
 import { getProject, getSettings, getStyle, libDir, styleGuide } from './store'
 import { extractJson, runAgent } from './agent'
-import { codexPath } from './tools'
+import { codexPath, workbuddyCliPath, workbuddySignedInNow } from './tools'
+import { WORKBUDDY_DEFAULT } from '../../shared/workbuddy'
 import { bundleProject, checkScene, fixSceneImports, methodFile, stillScene, thumbMethodFile } from './render'
 import { drawingSystem, isTamil, styleDoc, TAMIL_STYLE } from './prompts'
 import { HOUSE_VOICE, lintScript, retentionPrompt, SCRIPT_CRAFT, SCRIPT_JSON, SCRIPT_PROCESS, WPM } from './scriptCraft'
 import { linesFromWords, type Line } from './captions'
 import { emit } from './pipeline'
 
-/** Who writes: Codex by default (when it is installed), otherwise Claude Code, or OpenCode's free model when chosen. */
+/** Who writes: Codex by default (when it is installed), otherwise Claude Code, or OpenCode's or WorkBuddy's free model when chosen. */
 export async function writer(): Promise<{ provider: Provider; model: string }> {
   const s = getSettings()
   const want = s.writerProvider ?? 'Codex'
-  const provider = want === 'Codex' && !(await codexPath()) ? 'Claude Code' : want
+  const provider: Provider =
+    want === 'Codex' && !(await codexPath())
+      ? 'Claude Code'
+      : want === 'WorkBuddy' && (!(await workbuddyCliPath()) || !workbuddySignedInNow())
+        ? (await codexPath())
+          ? 'Codex'
+          : 'Claude Code'
+        : want
   const model =
-    provider === 'Codex' ? s.writerModel ?? 'Codex default' : provider === 'OpenCode' ? s.opencodeModel ?? '' : s.defaultProvider === 'Claude Code' ? s.defaultModel : 'Sonnet 5.5'
+    provider === 'Codex'
+      ? s.writerModel ?? 'Codex default'
+      : provider === 'OpenCode'
+        ? s.opencodeModel ?? ''
+        : provider === 'WorkBuddy'
+          ? s.workbuddyModel ?? WORKBUDDY_DEFAULT
+          : s.defaultProvider === 'Claude Code'
+            ? s.defaultModel
+            : 'Sonnet 5.5'
   return { provider, model }
 }
 

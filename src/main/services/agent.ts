@@ -1,12 +1,20 @@
 import { spawn, execFile, execFileSync } from 'child_process'
 import { createHash } from 'crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { app } from 'electron'
-import { basename, join } from 'path'
+import { basename, dirname, join } from 'path'
 import type { Effort, Provider } from '../../shared/types'
-import { claudePath, codexPath, opencodePath, setClaudeSignedOut } from './tools'
+import { claudePath, codexPath, opencodePath, setClaudeSignedOut, setWorkbuddySignedOut, workbuddyCommand, workbuddyEnv } from './tools'
 import { getSettings } from './store'
 import { freeOpenCodeModels, OPENCODE_DEFAULT, OPENCODE_QUICK_DEFAULT } from '../../shared/opencode'
+import {
+  freeWorkBuddyModels,
+  isClaudeModelName,
+  WORKBUDDY_DEFAULT,
+  WORKBUDDY_FALLBACK_MODELS,
+  WORKBUDDY_QUICK_DEFAULT,
+  type WorkBuddyModelEntry
+} from '../../shared/workbuddy'
 import { fakeAgent, fakeEnabled } from './fakeAgent'
 import { isLimitText, resetFromText } from './limits'
 
@@ -104,10 +112,15 @@ function friendly(tool: string, input: Record<string, unknown>) {
 }
 
 /** Starts the CLI. A .cmd needs a shell, and then every argument with a space must be quoted by hand. */
-function start(exe: string, args: string[], cwd: string, extraEnv: Record<string, string> = {}) {
+function start(exe: string, args: string[], cwd: string, extraEnv: Record<string, string> = {}, baseEnv?: NodeJS.ProcessEnv) {
   const shell = /\.(cmd|bat)$/i.test(exe)
   const q = (a: string) => (shell && /[\s&()^|<>"]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a)
-  const p = spawn(shell ? `"${exe}"` : exe, args.map(q), { cwd, env: { ...cleanEnv(), ...extraEnv }, windowsHide: true, shell })
+  const p = spawn(shell ? `"${exe}"` : exe, args.map(q), {
+    cwd,
+    env: { ...(baseEnv ?? cleanEnv()), ...extraEnv },
+    windowsHide: true,
+    shell
+  })
   // Decode as one UTF-8 stream, so a character split between two chunks is not garbled.
   p.stdout.setEncoding('utf8')
   p.stderr.setEncoding('utf8')
@@ -144,7 +157,13 @@ export async function runAgent(o: AgentOpts): Promise<string> {
       }
       return Promise.reject(asLimit(e.message) ?? e)
     })
-  return o.provider === 'Codex' ? runCodex(o) : o.provider === 'OpenCode' ? runOpenCode(o) : runClaude(o)
+  return o.provider === 'Codex'
+    ? runCodex(o)
+    : o.provider === 'OpenCode'
+      ? runOpenCode(o)
+      : o.provider === 'WorkBuddy'
+        ? runWorkBuddy(o)
+        : runClaude(o)
 }
 
 async function runClaude(o: AgentOpts): Promise<string> {
@@ -362,6 +381,175 @@ async function runOpenCode(o: AgentOpts, retried = false): Promise<string> {
     })
     // No system prompt flag: the shared instructions go first.
     p.stdin.end(o.system ? `${o.system}\n\n---\n\n${o.prompt}` : o.prompt)
+  })
+}
+
+export const WORKBUDDY_SIGN_IN_HELP =
+  'WorkBuddy AI is not signed in for Inkframe. Open Settings → WorkBuddy AI and click "Sign in to WorkBuddy" to connect it in your browser once.'
+
+const isWorkBuddySignInText = (text: string) =>
+  /Authentication required|Please use \/login command to sign in|Authentication failed/i.test(text)
+
+/**
+ * WorkBuddy's model for a request. Claude model names from Inkframe's small jobs become the WorkBuddy models chosen in
+ * Settings (Haiku/Sonnet → quick model, the rest → main model); an explicit WorkBuddy model id is used as it is.
+ */
+export function workbuddyModel(asked: string) {
+  const s = getSettings()
+  const main = s.workbuddyModel || WORKBUDDY_DEFAULT
+  const quick = s.workbuddyQuickModel || WORKBUDDY_QUICK_DEFAULT
+  if (!asked || asked === 'Codex default') return main
+  if (isClaudeModelName(asked)) return /Haiku|Sonnet/.test(asked) ? quick : main
+  return asked
+}
+
+/**
+ * WorkBuddy's free models right now: WorkBuddy desktop's live model cache (local_storage/wb_entry_*.info, which lists
+ * newly released free models such as kimi-k3.2-flash before product.json does), with its CLI's product.json added as a
+ * backup and a built-in list if neither is readable. Only files are read — nothing in WorkBuddy's folders is changed.
+ */
+export async function workbuddyFreeModels(): Promise<string[]> {
+  const out: string[] = []
+  const add = (ids: string[]) => {
+    for (const id of ids) if (!out.includes(id)) out.push(id)
+  }
+  const liveDir = join(app.getPath('home'), '.workbuddy-ai', 'local_storage')
+  if (existsSync(liveDir)) {
+    const files = readdirSync(liveDir)
+      .filter((f) => /^wb_entry_.*\.info$/.test(f))
+      .map((f) => ({ f: join(liveDir, f), t: statSync(join(liveDir, f)).mtimeMs }))
+      .sort((a, b) => b.t - a.t)
+      .slice(0, 6)
+    for (const { f } of files) {
+      try {
+        const entries = JSON.parse(readFileSync(f, 'utf8'))
+        if (!Array.isArray(entries)) continue
+        for (const entry of entries) {
+          const models = entry?.data?.models
+          if (!Array.isArray(models) || !models.length) continue
+          const agents = Array.isArray(entry.data.agents) ? entry.data.agents : []
+          const cliAgent = agents.find((a: { name?: unknown }) => a?.name === 'cli') as { models?: unknown } | undefined
+          const allowed = Array.isArray(cliAgent?.models)
+            ? new Set(cliAgent.models.filter((x): x is string => typeof x === 'string'))
+            : null
+          let ids = freeWorkBuddyModels(models as WorkBuddyModelEntry[], allowed)
+          if (!ids.length && allowed) ids = freeWorkBuddyModels(models as WorkBuddyModelEntry[])
+          if (ids.length) add(ids)
+        }
+      } catch {
+        /* try the next cache file */
+      }
+    }
+  }
+  const cli = await workbuddyCommand()
+  if (cli) {
+    try {
+      const product = JSON.parse(readFileSync(join(dirname(cli.prefix[0]), '..', 'product.json'), 'utf8'))
+      if (Array.isArray(product?.models)) add(freeWorkBuddyModels(product.models as WorkBuddyModelEntry[]))
+    } catch {
+      /* product.json unreadable: cache or fallback list already has models */
+    }
+  }
+  if (!out.length) add(WORKBUDDY_FALLBACK_MODELS)
+  // Always offered, even when only the static product.json (which can lag new free releases) was readable.
+  if (!out.includes(WORKBUDDY_DEFAULT)) out.unshift(WORKBUDDY_DEFAULT)
+  return out
+}
+
+/**
+ * WorkBuddy AI: one headless `codebuddy -p` run of the CLI bundled in the WorkBuddy desktop app, on its free models
+ * (kimi-k3.2-flash by default; x0.00 credits, no API key). Uses the same stream-json protocol as Claude Code. Sign-in is
+ * saved in Inkframe's own isolated folder (see workbuddyAuth.ts), never shared with WorkBuddy desktop's session files.
+ */
+async function runWorkBuddy(o: AgentOpts): Promise<string> {
+  const cmd = await workbuddyCommand()
+  if (!cmd) throw new Error('WorkBuddy AI is not installed on this computer. Install the WorkBuddy AI desktop app, or set its path in Settings.')
+  const args = [
+    ...cmd.prefix,
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--model',
+    workbuddyModel(o.model),
+    '--effort',
+    o.effort.toLowerCase(),
+    '--strict-mcp-config',
+    '--mcp-config',
+    '{"mcpServers":{}}',
+    '--no-session-persistence',
+    '--system-prompt-file',
+    systemPromptFile(o.system)
+  ]
+  if (o.tools) {
+    args.push('--tools', 'Read,Write,Edit', '--permission-mode', 'acceptEdits', '--allowedTools', 'Read,Write,Edit')
+    for (const d of o.addDirs ?? []) args.push('--add-dir', d)
+  } else {
+    // Checks read pictures with Read; research also searches and reads the web.
+    const tools = o.search ? ['Read', 'WebSearch', 'WebFetch'] : ['Read']
+    args.push('--tools', tools.join(','), '--allowedTools', tools.join(','))
+  }
+  const baseEnv = workbuddyEnv(o.cwd)
+  return new Promise((resolve, reject) => {
+    const p = start(cmd.exe, args, o.cwd, cmd.extraEnv, baseEnv)
+    let buf = ''
+    let result: string | null = null
+    let error: string | null = null
+    let stderr = ''
+    const plain: string[] = []
+    const onAbort = () => {
+      killTree(p.pid)
+      reject(new Error('Stopped'))
+    }
+    o.signal?.addEventListener('abort', onAbort, { once: true })
+    p.stdout.on('data', (d: string) => {
+      buf += d
+      let i: number
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim()
+        buf = buf.slice(i + 1)
+        if (!line) continue
+        try {
+          const ev = JSON.parse(line)
+          if (ev.type === 'assistant') {
+            for (const c of ev.message?.content ?? []) if (c.type === 'tool_use') o.onStep?.(friendly(c.name, c.input ?? {}))
+          } else if (ev.type === 'result') {
+            if (ev.is_error || ev.subtype !== 'success') {
+              const errs = Array.isArray(ev.errors) ? ev.errors.filter(Boolean).map(String).join('; ') : ''
+              error = ev.result || errs || ev.subtype || 'WorkBuddy failed'
+            } else {
+              result = typeof ev.result === 'string' ? ev.result : ev.result != null ? String(ev.result) : ''
+            }
+          }
+        } catch {
+          // Early failures (like missing sign-in) can be printed as plain text on stdout.
+          plain.push(line)
+          if (plain.length > 20) plain.shift()
+        }
+      }
+    })
+    p.stderr.on('data', (d) => (stderr += d.toString()))
+    p.on('error', (e) => {
+      o.signal?.removeEventListener('abort', onAbort)
+      reject(e)
+    })
+    p.on('close', (code) => {
+      o.signal?.removeEventListener('abort', onAbort)
+      if (o.signal?.aborted) return
+      if (result !== null && !error) {
+        setWorkbuddySignedOut(false)
+        resolve(result)
+        return
+      }
+      const msg = error || plain.join('\n').trim() || stderr.trim().split('\n').slice(-3).join(' ') || `WorkBuddy exited with code ${code}`
+      if (isWorkBuddySignInText(msg) || isSignInError(msg)) {
+        setWorkbuddySignedOut(true)
+        reject(new Error(WORKBUDDY_SIGN_IN_HELP))
+        return
+      }
+      reject(asLimit(msg) ?? new Error(msg))
+    })
+    p.stdin.end(o.prompt)
   })
 }
 
