@@ -1,9 +1,10 @@
 import { app } from 'electron'
 import { execFile } from 'child_process'
-import { existsSync, mkdirSync, readdirSync, statSync } from 'fs'
-import { join } from 'path'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'fs'
+import { dirname, join } from 'path'
 import ffmpegStatic from 'ffmpeg-static'
 import type { Status } from '../../shared/types'
+import { VC_RUNTIME_DLLS } from '../../shared/whisper'
 import { getSettings, libDir } from './store'
 
 export const ffmpegPath = () => (ffmpegStatic as unknown as string).replace('app.asar', 'app.asar.unpacked')
@@ -237,6 +238,28 @@ export function whisperPaths() {
   const exe = s.whisperPath && existsSync(s.whisperPath) ? s.whisperPath : findFile(dir, ['whisper-cli.exe']) ?? findFile(dir, ['main.exe'])
   const model = s.whisperModel && existsSync(s.whisperModel) ? s.whisperModel : join(dir, 'ggml-base.bin')
   return { dir, exe, model: existsSync(model) ? model : null, modelTarget: join(dir, 'ggml-base.bin'), strongModel: join(dir, 'ggml-medium-q5_0.bin') }
+}
+
+/**
+ * whisper.cpp's Windows zip links Microsoft's C++ and OpenMP runtime DLLs (MSVCP140, VCRUNTIME140, VCRUNTIME140_1,
+ * VCOMP140) but does not include them. On a PC without the Visual C++ Redistributable installed, whisper-cli.exe dies
+ * with 0xC0000135 (STATUS_DLL_NOT_FOUND) before printing a single byte. Put Inkframe's bundled official DLLs next to
+ * whisper-cli.exe (never overwriting files already beside it, so the four stay a matching set).
+ */
+export function ensureWhisperRuntime(exe: string): void {
+  const dir = dirname(exe)
+  const srcDir = join(app.getAppPath(), 'resources', 'vc-runtime')
+  for (const dll of VC_RUNTIME_DLLS) {
+    const dst = join(dir, dll)
+    if (existsSync(dst)) continue
+    const src = join(srcDir, dll)
+    if (!existsSync(src)) continue
+    try {
+      copyFileSync(src, dst)
+    } catch {
+      /* a custom user whisper path may be read-only; transcribe still reports any failure clearly */
+    }
+  }
 }
 
 function findFile(dir: string, names: string[]): string | null {

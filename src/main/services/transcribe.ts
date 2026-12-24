@@ -5,7 +5,8 @@ import { pipeline } from 'stream/promises'
 import type { Word } from '../../shared/types'
 import { cpus } from 'os'
 import { duration, run, toWav16k } from './media'
-import { resetToolCache, whisperPaths } from './tools'
+import { ensureWhisperRuntime, resetToolCache, whisperPaths } from './tools'
+import { whisperErrorText } from '../../shared/whisper'
 
 const FALLBACK_BIN = 'https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip'
 
@@ -91,7 +92,7 @@ export function ensureWhisper(onStatus?: (s: string) => void) {
       // Windows' own bsdtar unpacks zips; a GNU tar on PATH (e.g. from Git) would read 'C:' as a remote host.
       const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
       const r = await run(tar, ['-xf', zip, '-C', w.dir])
-      if (r.code !== 0) throw new Error('Could not unpack whisper.cpp: ' + r.stderr)
+      if (r.code !== 0) throw new Error('Could not unpack whisper.cpp: ' + (r.stderr.trim() || r.stdout.toString('utf8').trim() || `exit code ${r.code}`))
       rmSync(zip, { force: true })
     }
     if (!w.model) {
@@ -107,6 +108,8 @@ export async function transcribe(audio: string, workDir: string, onStatus?: (s: 
   await ensureWhisper(onStatus)
   const { exe, model } = whisperPaths()
   if (!exe || !model) throw new Error('whisper.cpp is not set up')
+  // Adds Microsoft's C++/OpenMP runtime DLLs beside whisper-cli.exe on PCs that do not have them installed.
+  ensureWhisperRuntime(exe)
   const wav = join(workDir, 'voice-16k.wav')
   await toWav16k(audio, wav)
   // Which language it is, from the first 30 seconds (quick, with the small model).
@@ -136,7 +139,8 @@ export async function transcribe(audio: string, workDir: string, onStatus?: (s: 
       if (pct > last) onStatus?.(`Listening to the ${name} · ${(last = pct)}%`)
     }
   })
-  if (r.code !== 0 || !existsSync(outBase + '.json')) throw new Error('whisper.cpp failed: ' + r.stderr.split('\n').slice(-3).join(' '))
+  const wrote = existsSync(outBase + '.json')
+  if (r.code !== 0 || !wrote) throw new Error(whisperErrorText(r, wrote))
   const json = JSON.parse(readFileSync(outBase + '.json', 'utf8')) as {
     transcription: { offsets: { from: number; to: number }; text: string }[]
   }

@@ -1,0 +1,3 @@
+Official Microsoft Visual C++ 2015-2022 x64 runtime libraries (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll, vcomp140.dll).
+Extracted from Microsoft's official redistributable package: https://aka.ms/vs/17/release/vc_redist.x64.exe
+Redistributed per the Microsoft Visual Studio license so bundled whisper.cpp binaries can run on Windows PCs that do not have the Visual C++ Redistributable installed.
